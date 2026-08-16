@@ -198,5 +198,7 @@ print("")
 print("Wrote:")
 for path in written { print("  \(path)") }
 print("")
-print("Review the report, edit quarantine.sh to taste, then run it. Nothing has been moved.")
+print("Nothing has been moved. Review the report, then edit the ITEMS list at the top of")
+print("quarantine.sh — one line per item, delete or comment out anything you want to keep.")
+print("Preview with:  \(outputURL.appendingPathComponent("quarantine.sh").path) --dry-run")
 print("")

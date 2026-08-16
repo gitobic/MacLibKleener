@@ -93,10 +93,13 @@ wrong Library.
 ## The quarantine workflow
 
 1. Read `reports/report.html`.
-2. Open `reports/quarantine.sh` and delete any line you disagree with. Each entry is
-   preceded by its size, dates and the evidence behind it.
-3. Run it. It prompts once, then moves items to
+2. Open `reports/quarantine.sh`. Everything editable is the `ITEMS` list at the top —
+   one line per path, with its size, dates and evidence in the comments above it. To
+   keep something, delete its line or comment it out. The logic below the list is
+   generic and needs no edits.
+3. `./reports/quarantine.sh --dry-run` to see exactly what would move.
+4. Run it for real. It prompts once, then moves items to
    `~/.maclibkleener/quarantine/<timestamp>/`, mirroring the `~/Library` layout.
-4. Use the machine for a while. If something breaks, run the `undo.sh` written into
+5. Use the machine for a while. If something breaks, run the `undo.sh` written into
    that folder.
-5. Once satisfied, `rm -rf` the quarantine folder to actually reclaim the space.
+6. Once satisfied, `rm -rf` the quarantine folder to actually reclaim the space.

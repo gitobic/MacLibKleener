@@ -2,8 +2,12 @@ import Foundation
 
 /// Emits a shell script that *moves* selected items into a dated quarantine
 /// folder and writes its own undo script as it goes. Nothing is ever deleted by
-/// MacLibKleener itself — the user reads the report, reads the script, and runs
+/// MacLibKleener itself — the user reads the report, edits the list, and runs
 /// it if they agree.
+///
+/// The script is deliberately split into a plain list of paths and a single
+/// generic loop, so removing an item means deleting one line rather than
+/// unpicking a block of shell.
 enum Quarantine {
     static func script(for report: Report) -> String {
         let items = report.candidates
@@ -11,107 +15,148 @@ enum Quarantine {
             .sorted { $0.sizeBytes > $1.sizeBytes }
 
         let total = items.reduce(0) { $0 + $1.sizeBytes }
-        var lines: [String] = []
-
-        lines.append("#!/bin/bash")
-        lines.append("# MacLibKleener quarantine script")
-        lines.append("# Generated \(ISO8601DateFormatter().string(from: report.generatedAt))")
-        lines.append("#")
-        lines.append("# Moves \(items.count) item(s), \(Format.bytes(total)), out of ~/Library into a")
-        lines.append("# timestamped quarantine folder. Nothing is deleted. An undo script is")
-        lines.append("# written into that folder to put everything back.")
-        lines.append("#")
-        lines.append("# Read this file before running it. Delete any line you disagree with.")
-        lines.append("")
-        lines.append("set -uo pipefail")
-        lines.append("")
-        lines.append("QUARANTINE=\"$HOME/.maclibkleener/quarantine/$(date +%Y%m%d-%H%M%S)\"")
-        lines.append("UNDO=\"$QUARANTINE/undo.sh\"")
-        lines.append("")
-
-        guard !items.isEmpty else {
-            lines.append("echo 'Nothing was flagged for quarantine in this scan.'")
-            lines.append("exit 0")
-            lines.append("")
-            return lines.joined(separator: "\n")
-        }
-
-        lines.append("echo \"About to move \(items.count) item(s) (\(Format.bytes(total))) to:\"")
-        lines.append("echo \"  $QUARANTINE\"")
-        lines.append("echo")
-        lines.append("read -r -p 'Continue? [y/N] ' reply")
-        lines.append("case \"$reply\" in [yY]*) ;; *) echo 'Aborted.'; exit 1 ;; esac")
-        lines.append("")
-        lines.append("mkdir -p \"$QUARANTINE\"")
-        lines.append("printf '#!/bin/bash\\n# Undo MacLibKleener quarantine. Run to restore everything.\\nset -uo pipefail\\n\\n' > \"$UNDO\"")
-        lines.append("chmod +x \"$UNDO\"")
-        lines.append("")
-        lines.append("moved=0")
-        lines.append("failed=0")
-        lines.append("")
 
         // Only collapse the home prefix to $HOME when the scan was of *this*
         // machine's home. Scanning a mounted disk or backup must keep literal
         // paths, or the script would rewrite the wrong Library.
         let scannedHome = report.options.homeDirectory
-        let home = scannedHome == NSHomeDirectory() ? scannedHome : "\u{0}unused"
+        let isLocal = scannedHome == NSHomeDirectory()
+        let libraryRoot = quote(scannedHome + "/Library", home: scannedHome, collapse: isLocal)
+
+        var lines: [String] = []
+
+        lines.append("#!/bin/bash")
+        lines.append("#")
+        lines.append("# MacLibKleener quarantine script")
+        lines.append("# Generated \(ISO8601DateFormatter().string(from: report.generatedAt))")
+        lines.append("#")
+        lines.append("# HOW TO EDIT THIS FILE")
+        lines.append("#   Everything you might want to change is the ITEMS list below: one line")
+        lines.append("#   per item, with its size, dates and evidence in the comments above it.")
+        lines.append("#   To keep an item, delete its line or put a # in front of it. That is all")
+        lines.append("#   — the logic underneath is generic and needs no edits.")
+        lines.append("#")
+        lines.append("# WHAT IT DOES")
+        lines.append("#   Moves \(items.count) item(s), \(Format.bytes(total)), out of Library into a timestamped")
+        lines.append("#   folder under ~/.maclibkleener/quarantine. Nothing is deleted. An undo")
+        lines.append("#   script is written into that folder to put everything back.")
+        lines.append("#")
+        lines.append("#   Run with --dry-run to list what would move without moving anything.")
+        lines.append("#")
+        lines.append("")
+        lines.append("set -uo pipefail")
+        lines.append("")
+        lines.append("LIBRARY_ROOT=\(libraryRoot)")
+        lines.append("QUARANTINE=\"$HOME/.maclibkleener/quarantine/$(date +%Y%m%d-%H%M%S)\"")
+        lines.append("")
+        lines.append("DRY_RUN=0")
+        lines.append("[ \"${1:-}\" = \"--dry-run\" ] && DRY_RUN=1")
+        lines.append("")
+        lines.append("# ─────────────────────────────────────────────────────────────────────")
+        lines.append("#  Items to quarantine. Delete or comment out any line to keep that item.")
+        lines.append("# ─────────────────────────────────────────────────────────────────────")
+        lines.append("")
+        lines.append("ITEMS=(")
+
+        if items.isEmpty {
+            lines.append("  # Nothing was flagged for quarantine in this scan.")
+        }
 
         for item in items {
-            let source = shellQuote(item.path.replacingOccurrences(of: home, with: "$HOME"))
-            // Mirror the ~/Library layout inside quarantine so restores are
-            // unambiguous even when two apps share a leaf name.
-            let relative = item.displayPath.hasPrefix("~/Library/")
-                ? String(item.displayPath.dropFirst("~/Library/".count))
-                : item.name
-            let destination = shellQuote("$QUARANTINE/" + relative)
-            let parent = shellQuote("$QUARANTINE/" + (relative as NSString).deletingLastPathComponent)
-            let originalParent = shellQuote(
-                (item.path as NSString).deletingLastPathComponent
-                    .replacingOccurrences(of: home, with: "$HOME")
-            )
-
-            lines.append("# \(item.tier.title) · \(item.category.display) · \(Format.bytes(item.sizeBytes)) · last activity \(Format.date(item.lastActivity))")
+            lines.append("  # \(item.tier.title) · \(item.category.display) · \(Format.bytes(item.sizeBytes)) · last activity \(Format.date(item.lastActivity))")
             for reason in item.evidence {
-                lines.append("#   \(reason)")
+                lines.append("  #   \(reason)")
             }
-            lines.append("if [ -e \(source) ]; then")
-            lines.append("  mkdir -p \(parent)")
-            lines.append("  if mv \(source) \(destination); then")
-            lines.append("    moved=$((moved+1))")
-            // %q re-quotes each path so the undo script survives spaces.
-            lines.append("    printf 'mkdir -p %q\\nmv %q %q\\n' \(originalParent) \(destination) \(source) >> \"$UNDO\"")
-            lines.append("  else")
-            lines.append("    echo \"FAILED: \(item.displayPath)\" >&2")
-            lines.append("    failed=$((failed+1))")
-            lines.append("  fi")
-            lines.append("else")
-            lines.append("  echo \"SKIPPED (gone): \(item.displayPath)\"")
-            lines.append("fi")
+            lines.append("  \(quote(item.path, home: scannedHome, collapse: isLocal))")
             lines.append("")
         }
 
+        lines.append(")")
+        lines.append("")
+        lines.append("# ─────────────────────────────────────────────────────────────────────")
+        lines.append("#  No edits needed below here.")
+        lines.append("# ─────────────────────────────────────────────────────────────────────")
+        lines.append("")
+        lines.append("if [ ${#ITEMS[@]} -eq 0 ]; then")
+        lines.append("  echo 'Nothing selected — every item was removed from the list.'")
+        lines.append("  exit 0")
+        lines.append("fi")
+        lines.append("")
+        lines.append("echo \"MacLibKleener quarantine\"")
+        lines.append("echo \"  ${#ITEMS[@]} item(s) selected\"")
+        lines.append("echo \"  destination: $QUARANTINE\"")
         lines.append("echo")
-        lines.append("echo \"Moved $moved item(s); $failed failure(s).\"")
+        lines.append("")
+        lines.append("if [ \"$DRY_RUN\" = 1 ]; then")
+        lines.append("  for item in \"${ITEMS[@]}\"; do")
+        lines.append("    if [ -e \"$item\" ]; then echo \"  would move: $item\"")
+        lines.append("    else echo \"  already gone: $item\"; fi")
+        lines.append("  done")
+        lines.append("  echo")
+        lines.append("  echo 'Dry run — nothing was moved.'")
+        lines.append("  exit 0")
+        lines.append("fi")
+        lines.append("")
+        lines.append("read -r -p 'Move these to quarantine? [y/N] ' reply")
+        lines.append("case \"$reply\" in [yY]*) ;; *) echo 'Aborted.'; exit 1 ;; esac")
+        lines.append("")
+        lines.append("mkdir -p \"$QUARANTINE\" || { echo 'Could not create quarantine folder.' >&2; exit 1; }")
+        lines.append("UNDO=\"$QUARANTINE/undo.sh\"")
+        lines.append("printf '#!/bin/bash\\n# Undo MacLibKleener quarantine. Run to restore everything.\\nset -uo pipefail\\n\\n' > \"$UNDO\"")
+        lines.append("chmod +x \"$UNDO\"")
+        lines.append("")
+        lines.append("moved=0")
+        lines.append("failed=0")
+        lines.append("skipped=0")
+        lines.append("")
+        lines.append("for item in \"${ITEMS[@]}\"; do")
+        lines.append("  if [ ! -e \"$item\" ]; then")
+        lines.append("    echo \"  skipped (already gone): $item\"")
+        lines.append("    skipped=$((skipped+1))")
+        lines.append("    continue")
+        lines.append("  fi")
+        lines.append("")
+        lines.append("  # Mirror the Library layout inside quarantine so restores are")
+        lines.append("  # unambiguous even when two apps share a leaf name.")
+        lines.append("  rel=\"${item#\"$LIBRARY_ROOT\"/}\"")
+        lines.append("  dest=\"$QUARANTINE/$rel\"")
+        lines.append("")
+        lines.append("  mkdir -p \"$(dirname \"$dest\")\"")
+        lines.append("  if mv \"$item\" \"$dest\"; then")
+        lines.append("    echo \"  moved: $rel\"")
+        lines.append("    moved=$((moved+1))")
+        lines.append("    # %q re-quotes each path so the undo script survives spaces.")
+        lines.append("    printf 'mkdir -p %q\\nmv %q %q\\n' \"$(dirname \"$item\")\" \"$dest\" \"$item\" >> \"$UNDO\"")
+        lines.append("  else")
+        lines.append("    echo \"  FAILED: $item\" >&2")
+        lines.append("    failed=$((failed+1))")
+        lines.append("  fi")
+        lines.append("done")
+        lines.append("")
+        lines.append("echo")
+        lines.append("echo \"Moved $moved, skipped $skipped, failed $failed.\"")
         lines.append("echo \"Quarantine: $QUARANTINE\"")
-        lines.append("echo \"Undo with: $UNDO\"")
+        lines.append("echo \"Undo with:  $UNDO\"")
         lines.append("echo")
-        lines.append("echo 'Once you are satisfied, delete the quarantine folder to reclaim the space:'")
+        lines.append("echo 'Use the machine for a while. If nothing breaks, reclaim the space with:'")
         lines.append("echo \"  rm -rf \\\"$QUARANTINE\\\"\"")
         lines.append("")
 
         return lines.joined(separator: "\n")
     }
 
-    /// Single-quote for the shell, leaving $HOME and $QUARANTINE expandable by
-    /// closing and reopening the quotes around them.
-    private static func shellQuote(_ value: String) -> String {
-        let escaped = value.replacingOccurrences(of: "'", with: "'\\''")
-        var quoted = "'" + escaped + "'"
-        for variable in ["$HOME", "$QUARANTINE"] where quoted.contains(variable) {
-            quoted = quoted.replacingOccurrences(of: variable, with: "'\"\(variable)\"'")
-        }
-        // A path that begins or ends with a variable leaves empty '' pairs.
-        quoted = quoted.replacingOccurrences(of: "''", with: "")
-        return quoted.isEmpty ? "''" : quoted
+    /// Double-quotes a path for the ITEMS list, collapsing the home prefix to
+    /// $HOME when the scan was local so the list stays readable.
+    private static func quote(_ path: String, home: String, collapse: Bool) -> String {
+        let collapsing = collapse && path.hasPrefix(home)
+        let body = collapsing ? String(path.dropFirst(home.count)) : path
+        // Everything from the filesystem is escaped, including "$" — only the
+        // "$HOME" we prepend ourselves is left expandable.
+        let escaped = body
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "`", with: "\\`")
+            .replacingOccurrences(of: "$", with: "\\$")
+        return collapsing ? "\"$HOME\(escaped)\"" : "\"\(escaped)\""
     }
 }
