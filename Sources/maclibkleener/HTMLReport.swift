@@ -160,6 +160,7 @@ enum HTMLReport {
 
           <div class="controls">
             <input type="search" id="q" placeholder="Filter by name, path, owner or evidence…">
+            <select id="tier"><option value="">All tiers</option></select>
             <select id="cat"><option value="">All categories</option></select>
             <button id="grouped" class="on">Grouped</button>
             <button id="flat">Flat table</button>
@@ -194,6 +195,14 @@ enum HTMLReport {
           const o = document.createElement('option'); o.value = c; o.textContent = c; catSelect.appendChild(o);
         });
 
+        const tierSelect = document.getElementById('tier');
+        tiers.forEach(t => {
+          const n = items.filter(i => i.tier === t.key).length;
+          const o = document.createElement('option');
+          o.value = t.key; o.textContent = `${t.title} (${n})`;
+          tierSelect.appendChild(o);
+        });
+
         let mode = 'grouped';
         let sortKey = 'sizeBytes';
         let sortDir = -1;
@@ -201,6 +210,7 @@ enum HTMLReport {
         const matches = i => {
           const q = document.getElementById('q').value.trim().toLowerCase();
           const c = catSelect.value;
+          if (tierSelect.value && i.tier !== tierSelect.value) return false;
           if (c && i.category !== c) return false;
           if (!q) return true;
           return (i.displayPath + ' ' + i.name + ' ' + (i.owner || '') + ' ' + i.evidence.join(' '))
@@ -254,7 +264,8 @@ enum HTMLReport {
                 </tr>`).join('')
               }</tbody></table></div></section>`;
           } else {
-            host.innerHTML = tiers.map(t => {
+            const shown = tiers.filter(t => !tierSelect.value || t.key === tierSelect.value);
+            host.innerHTML = shown.map(t => {
               const group = sorted(visible.filter(i => i.tier === t.key));
               const size = group.reduce((s, i) => s + i.sizeBytes, 0);
               return `<section class="card">
@@ -279,6 +290,7 @@ enum HTMLReport {
 
         document.getElementById('q').oninput = render;
         catSelect.onchange = render;
+        tierSelect.onchange = render;
         document.getElementById('grouped').onclick = e => {
           mode = 'grouped'; e.target.classList.add('on');
           document.getElementById('flat').classList.remove('on'); render();
