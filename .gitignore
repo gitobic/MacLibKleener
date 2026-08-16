@@ -1,7 +1,8 @@
 # ─── Secrets & Keys ──────────────────────────────────────
 .env*
 .claude/
-CLAUDE*
+# CLAUDE.md is committed on purpose; only local overrides are ignored.
+CLAUDE.local.md
 
 # ─── Swift / SwiftPM ─────────────────────────────────────
 .build/
