@@ -11,7 +11,49 @@ It never deletes anything. A scan produces three files:
 | `reports/report.json` | The same findings, machine-readable, for diffing runs |
 | `reports/quarantine.sh` | A script you read and run yourself — it *moves* flagged items to a dated folder and writes an undo script |
 
-## Build and run
+## Install
+
+### Download the release binary
+
+One self-contained ~400 KB executable. Apple silicon, macOS 11 or later. It links
+only against libraries that ship with macOS, so nothing else needs installing —
+no Swift toolchain, no Xcode.
+
+With the GitHub CLI:
+
+```sh
+gh release download --repo gitobic/MacLibKleener -p maclibkleener-macos-arm64
+chmod +x maclibkleener-macos-arm64
+./maclibkleener-macos-arm64
+```
+
+Or with curl:
+
+```sh
+curl -L -o maclibkleener \
+  https://github.com/gitobic/MacLibKleener/releases/latest/download/maclibkleener-macos-arm64
+chmod +x maclibkleener
+./maclibkleener
+```
+
+Both of these avoid Gatekeeper. The binary is ad-hoc signed rather than notarized,
+so macOS blocks it if it arrives carrying the quarantine attribute — which is what
+happens when you download it through a browser or receive it by AirDrop. `curl` and
+`gh release download` do not set that attribute. If you do get "cannot be opened
+because the developer cannot be verified", clear it:
+
+```sh
+xattr -d com.apple.quarantine maclibkleener
+```
+
+To copy it to another Mac, `scp` preserves both the executable bit and the absence
+of the quarantine attribute:
+
+```sh
+scp maclibkleener othermac:~/bin/
+```
+
+### Or build from source
 
 Requires Swift 6 (Xcode Command Line Tools are enough — no Xcode, no package
 dependencies, no npm).
