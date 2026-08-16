@@ -1,0 +1,41 @@
+# ─── Secrets & Keys ──────────────────────────────────────
+.env*
+.claude/
+CLAUDE*
+
+# ─── Swift / SwiftPM ─────────────────────────────────────
+.build/
+.swiftpm/
+Package.resolved
+*.xcodeproj
+DerivedData/
+
+# ─── Scan output ─────────────────────────────────────────
+# Reports describe the contents of a personal Library. Never commit them.
+reports/
+
+# ─── macOS ───────────────────────────────────────────────
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.AppleDouble
+.LSOverride
+Icon
+*.dmg
+.fseventsd
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
+
+# ─── Editor ──────────────────────────────────────────────
+.vscode/
+*.swp
+*.swo
+
+# ─── Logs ────────────────────────────────────────────────
+*.log
