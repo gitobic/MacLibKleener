@@ -82,7 +82,7 @@ enum HTMLReport {
           margin: 0; padding: 32px 20px 80px; background: var(--bg); color: var(--text);
           font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
         }
-        .wrap { max-width: 1120px; margin: 0 auto; }
+        .wrap { max-width: 1440px; margin: 0 auto; }
         h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
         .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
         .banner {
@@ -99,14 +99,24 @@ enum HTMLReport {
         .blurb { color: var(--muted); font-size: 13.5px; margin: 0 0 14px; }
         .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
         .tablewrap { overflow-x: auto; }
-        table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+        /* Fixed layout so the evidence column cannot starve the path column;
+           below min-width the wrapper scrolls rather than crushing anything. */
+        table { border-collapse: collapse; width: 100%; min-width: 1080px; font-size: 13.5px; table-layout: fixed; }
+        th.tiercol   { width: 116px; }
+        th.pathcol   { width: 30%; }
+        th.catcol    { width: 104px; }
+        th.sizecol   { width: 82px; }
+        th.datecol   { width: 106px; }
+        th.ownercol  { width: 132px; }
         th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px;
              text-transform: uppercase; letter-spacing: .04em; padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
         th.sortable { cursor: pointer; user-select: none; }
         th.sortable:hover { color: var(--accent); }
         td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
         tr:last-child td { border-bottom: none; }
-        .path { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; word-break: break-all; }
+        /* Break long paths only where they genuinely overflow, not per-character. */
+        .path { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px;
+                word-break: normal; overflow-wrap: anywhere; line-height: 1.35; }
         .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
         .why { color: var(--muted); font-size: 12.5px; }
         .why li { margin: 1px 0; }
@@ -209,12 +219,12 @@ enum HTMLReport {
 
         const head = (withTier) => `
           <thead><tr>
-            ${withTier ? '<th class="sortable" data-k="tier">Tier</th>' : ''}
-            <th class="sortable" data-k="displayPath">Path</th>
-            <th class="sortable" data-k="category">Category</th>
-            <th class="sortable num" data-k="sizeBytes">Size</th>
-            <th class="sortable num" data-k="lastActivity">Last activity</th>
-            <th class="sortable" data-k="owner">Attributed to</th>
+            ${withTier ? '<th class="sortable tiercol" data-k="tier">Tier</th>' : ''}
+            <th class="sortable pathcol" data-k="displayPath">Path</th>
+            <th class="sortable catcol" data-k="category">Category</th>
+            <th class="sortable num sizecol" data-k="sizeBytes">Size</th>
+            <th class="sortable num datecol" data-k="lastActivity">Last activity</th>
+            <th class="sortable ownercol" data-k="owner">Attributed to</th>
             <th>Evidence</th>
           </tr></thead>`;
 
