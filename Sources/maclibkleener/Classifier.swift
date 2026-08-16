@@ -18,6 +18,20 @@ enum Matching {
         return parts[0...1].joined(separator: ".")
     }
 
+    /// Splits a leading 10-character Apple developer team id ("UBF8T346G9.…")
+    /// off a container name. Team ids are uppercase alphanumeric and always
+    /// contain at least one digit, which keeps this off names like
+    /// "Powerpoint.something".
+    static func splitTeamID(_ name: String) -> (teamID: String?, rest: String) {
+        let head = name.prefix(while: { $0 != "." })
+        guard head.count == 10,
+              head.allSatisfy({ ($0.isUppercase && $0.isLetter) || $0.isNumber }),
+              head.contains(where: \.isNumber),
+              name.count > 11
+        else { return (nil, name) }
+        return (String(head), String(name.dropFirst(11)))
+    }
+
     /// Database sidecars and store files. These belong to whatever process
     /// created them and say nothing about an app being gone.
     static func isDataSidecar(_ name: String) -> Bool {
@@ -62,10 +76,60 @@ struct Classifier {
     let inventory: Inventory
     let options: ScanOptions
     let ageContext: AgeContext
+    /// Team id -> the installed vendor it belongs to, learned from whichever of
+    /// that vendor's containers did resolve. Built once per scan.
+    let teamIDOwners: [String: String]
+
+    /// Learns which developer team ids belong to still-installed vendors, by
+    /// resolving the container names that *can* be attributed and generalising
+    /// to their siblings.
+    static func inferTeamIDOwners(candidates: [Candidate], inventory: Inventory) -> [String: String] {
+        var votes: [String: [String: Int]] = [:]
+
+        for item in candidates where item.category.isSandboxed {
+            var name = item.name
+            if name.hasPrefix("group.") { name = String(name.dropFirst("group.".count)) }
+            let (teamID, rest) = Matching.splitTeamID(name)
+            guard let teamID else { continue }
+
+            var body = rest
+            if body.hasPrefix("group.") { body = String(body.dropFirst("group.".count)) }
+            guard let owner = resolve(body, inventory: inventory) else { continue }
+            votes[teamID, default: [:]][owner, default: 0] += 1
+        }
+
+        return votes.compactMapValues { $0.max { $0.value < $1.value }?.key }
+    }
+
+    /// Attribution used only for learning team ids: strict matches, no fuzzy
+    /// name overlap, so one loose guess cannot mislabel a whole team id.
+    private static func resolve(_ name: String, inventory: Inventory) -> String? {
+        let lowered = name.lowercased()
+        if let app = inventory.app(forBundleID: lowered) { return app.name }
+        if inventory.receiptIDs.contains(lowered) { return name }
+        if let vendor = Matching.vendorPrefix(of: lowered),
+           inventory.vendorPrefixes.contains(vendor) {
+            return vendor
+        }
+        if let app = inventory.app(forNormalizedName: Matching.normalize(name)) { return app.name }
+        return nil
+    }
 
     func classify(_ item: inout Candidate) {
+        classifyCore(&item)
+
+        // A tree we could not fully read still gets a verdict — the top-level
+        // name is usually enough to attribute it — but its size is a floor and
+        // we will not move something we could not fully inspect.
+        if item.partiallyRead {
+            item.evidence.append("Some contents could not be read, so the size is a lower bound; excluded from the quarantine script")
+            item.quarantinable = false
+        }
+    }
+
+    private func classifyCore(_ item: inout Candidate) {
         var evidence: [String] = []
-        let bare = strippedName(item.name, category: item.category)
+        let (bare, teamID) = strippedName(item.name, category: item.category)
         let normalized = Matching.normalize(bare)
         let isBundleID = Matching.looksLikeBundleID(bare)
         if isBundleID { item.identifier = bare }
@@ -114,7 +178,13 @@ struct Classifier {
         }
 
         // 6. Attribution against what's installed.
-        let match = attribute(bare: bare, normalized: normalized, isBundleID: isBundleID, into: &evidence)
+        let match = attribute(
+            bare: bare,
+            normalized: normalized,
+            isBundleID: isBundleID,
+            teamID: teamID,
+            into: &evidence
+        )
 
         if let match {
             item.owner = match
@@ -181,8 +251,18 @@ struct Classifier {
         bare: String,
         normalized: String,
         isBundleID: Bool,
+        teamID: String?,
         into evidence: inout [String]
     ) -> String? {
+        // A developer's team id is shared across all of their containers. If
+        // any sibling container resolved to an installed app, the vendor is
+        // present and this one belongs to them too — which is the only way to
+        // attribute names like "UBF8T346G9.Office" that match no app name.
+        if let teamID, let owner = teamIDOwners[teamID] {
+            evidence.append("Developer team id \(teamID) belongs to \(owner), which is still installed — inferred from its other containers")
+            return owner
+        }
+
         if isBundleID {
             let lowered = bare.lowercased()
             if let app = inventory.app(forBundleID: lowered) {
@@ -269,7 +349,9 @@ struct Classifier {
         return ["\(category.display) data is rebuilt automatically by the owning app"]
     }
 
-    private func strippedName(_ name: String, category: Category) -> String {
+    /// Returns the name with wrappers peeled off, plus the developer team id if
+    /// the name carried one.
+    private func strippedName(_ name: String, category: Category) -> (bare: String, teamID: String?) {
         var bare = name
         for suffix in [".plist", ".savedState", ".binarycookies", ".sfl3", ".sfl2"] {
             if bare.hasSuffix(suffix) { bare = String(bare.dropLast(suffix.count)) }
@@ -278,19 +360,17 @@ struct Classifier {
         // Sandbox groups are named "group.com.vendor.app" or prefixed with the
         // developer's 10-character team id ("UBF8T346G9.Office"). Both hide the
         // vendor from every match we do, so peel them off first.
-        if category.isSandboxed || category == .appScripts {
-            if bare.hasPrefix("group.") {
-                bare = String(bare.dropFirst("group.".count))
-            }
-            let head = bare.prefix(while: { $0 != "." })
-            if head.count == 10,
-               head.allSatisfy({ $0.isUppercase || $0.isNumber }),
-               head.contains(where: \.isNumber),
-               bare.count > 11 {
-                bare = String(bare.dropFirst(11))
-            }
+        guard category.isSandboxed else { return (bare, nil) }
+
+        if bare.hasPrefix("group.") {
+            bare = String(bare.dropFirst("group.".count))
         }
-        return bare
+        let (teamID, rest) = Matching.splitTeamID(bare)
+        bare = rest
+        if bare.hasPrefix("group.") {
+            bare = String(bare.dropFirst("group.".count))
+        }
+        return (bare, teamID)
     }
 
     private func quarantinable(_ item: Candidate) -> Bool {

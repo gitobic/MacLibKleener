@@ -110,8 +110,13 @@ struct Candidate: Codable {
     /// Installed app we attributed this to, if any.
     var owner: String?
     var evidence: [String]
-    /// False when the walk hit a permission error; sizes are then partial.
+    /// False only when the item itself could not be read at all.
     var accessible: Bool
+    /// True when the item was readable but something inside it was not, so the
+    /// size is a lower bound. The item is still classified — one unreadable
+    /// file deep in a tree is no reason to withhold judgement on the whole
+    /// thing — but it never enters the quarantine script.
+    var partiallyRead: Bool
     /// Whether the generated quarantine script will include this item.
     var quarantinable: Bool
 

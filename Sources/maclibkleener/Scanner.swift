@@ -124,6 +124,7 @@ final class Scanner {
                 .compactMap { $0 }
                 .max()
             candidates[index].accessible = measurement.accessible
+            candidates[index].partiallyRead = measurement.accessible && !measurement.complete
         }
     }
 
@@ -133,7 +134,10 @@ final class Scanner {
         var access: Date?
         var modified: Date?
         var created: Date?
+        /// The item itself could be opened.
         var accessible = true
+        /// Every descendant could be read too.
+        var complete = true
     }
 
     /// Recursive size plus the newest timestamp anywhere inside. Directory
@@ -177,7 +181,7 @@ final class Scanner {
             includingPropertiesForKeys: keys,
             options: [],
             errorHandler: { _, _ in
-                result.accessible = false
+                result.complete = false
                 return true  // keep going; partial sizes beat no sizes
             }
         ) else {
@@ -187,7 +191,7 @@ final class Scanner {
 
         for case let child as URL in enumerator {
             guard let values = try? child.resourceValues(forKeys: Set(keys)) else {
-                result.accessible = false
+                result.complete = false
                 continue
             }
             absorb(values)
@@ -213,6 +217,7 @@ final class Scanner {
             tier: .unknown,
             evidence: [],
             accessible: true,
+            partiallyRead: false,
             quarantinable: false
         )
     }

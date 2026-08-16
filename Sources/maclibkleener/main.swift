@@ -97,7 +97,13 @@ var (candidates, unscanned) = scanner.scan()
 
 // Decide what file dates are worth here before judging anything by them.
 let ageContext = AgeContext.infer(from: candidates, staleDays: options.staleDays)
-let classifier = Classifier(inventory: inventory, options: options, ageContext: ageContext)
+let teamIDOwners = Classifier.inferTeamIDOwners(candidates: candidates, inventory: inventory)
+let classifier = Classifier(
+    inventory: inventory,
+    options: options,
+    ageContext: ageContext,
+    teamIDOwners: teamIDOwners
+)
 for position in candidates.indices {
     classifier.classify(&candidates[position])
 }
